@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Моторный стенд: V8 6.2</title>
+<meta name="claude:search" content="Симулятор двигателя на русском со звуком: запуск, газ, тормоз, тахометр, спидометр и порядок работы цилиндров. Можно менять моторы: V8 6.2, V12, V6, рядные, оппозитный и электро. Приборная панель с педалями.">
+<link href="https://fonts.googleapis.com/css2?family=Russo+One&family=PT+Sans:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#e4e8ee;--panel:#fff;--ink:#17202b;--dim:#5d6a7a;--line:#c5cdd8;--hot:#ff3d2e;--amber:#ffb020;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0d121a;--panel:#171f2b;--ink:#eef2f7;--dim:#90a0b5;--line:#2d3a4c;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0d121a;--panel:#171f2b;--ink:#eef2f7;--dim:#90a0b5;--line:#2d3a4c;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'PT Sans',sans-serif}
+main{max-width:760px;margin:auto;padding:16px}
+h1,h2,button{font-family:'Russo One',sans-serif;font-weight:400}
+h1{font-size:clamp(1.7rem,7vw,2.8rem);margin:8px 0 14px;text-align:center}h2{font-size:1.15rem;margin:28px 0 8px}
+button{cursor:pointer;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:9px 15px}
+button:focus-visible{outline:3px solid var(--amber)}
+#list{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+#list button[aria-pressed=true]{border-color:transparent;background:linear-gradient(135deg,#ff7a1a,#e81f2f);color:#fff;box-shadow:0 4px 18px #ff3d2e66}
+.dash{background:radial-gradient(circle at 50% 30%,#233248,#080b11 75%);color:#eef2f7;border:1px solid #3a4a61;border-radius:36px;padding:14px;margin-top:16px;box-shadow:0 18px 40px #0006,inset 0 1px 0 #ffffff22}
+canvas{display:block;width:100%;margin:auto}
+#tach{max-width:430px}
+.row{display:flex;gap:14px;align-items:center;justify-content:center;flex-wrap:wrap}
+.dash .row button{background:#1c2738;color:#eef2f7;border-color:#44556e}
+.dash .row #start{width:96px;height:96px;padding:0;border:5px solid #aab6c6;background:radial-gradient(circle at 35% 30%,#ff7060,#b50f1c);color:#fff}
+.dash .row #start.on{box-shadow:0 0 30px #ff3d2e}
+input{accent-color:var(--hot);vertical-align:middle;max-width:120px}
+.pedals{display:flex;justify-content:center;align-items:flex-end;gap:40px;margin:20px 0 10px;user-select:none;-webkit-user-select:none}
+.pedal{width:130px;height:105px;border-radius:18px;border:3px solid #aab6c6;background:repeating-linear-gradient(#6d7888 0 7px,#252d39 7px 17px);color:#fff;font-size:1.25rem;text-shadow:0 2px 5px #000;box-shadow:0 8px 0 #05070a;touch-action:none;-webkit-touch-callout:none}
+#gas{width:100px;height:165px}
+.pedal.down{transform:translateY(6px);box-shadow:0 2px 0 #05070a,0 0 22px var(--amber);border-color:var(--amber)}
+.motor{background:#0b1018;border-radius:20px;padding:10px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:6px 18px;background:var(--panel);padding:14px 18px;border-radius:18px}dt{color:var(--dim)}dd{margin:0;font-family:'Russo One',sans-serif}
+small{color:var(--dim)}.dash small{color:#90a0b5}
+</style>
+</head>
+<body>
+<main>
+<h1 id="title"></h1>
+<div id="list"></div>
+<section class="dash">
+<canvas id="tach" width="760" height="640" aria-label="Тахометр и спидометр"></canvas>
+<div class="row">
+<button id="start">Запуск</button>
+<button id="mode">Коробка: D</button>
+<label>Громкость <input id="vol" type="range" min="0" max="100" value="70"></label>
+</div>
+<div class="pedals"><button class="pedal" id="brake">Тормоз</button><button class="pedal" id="gas">Газ</button></div>
+<p style="text-align:center"><small>Клавиатура: E — запуск, W или ↑ — газ, S или ↓ — тормоз. Режим N позволяет газовать на месте.</small></p>
+</section>
+<h2>Цилиндры</h2>
+<div class="motor"><canvas id="cyl" width="760" height="240" aria-label="Работа поршней"></canvas></div>
+<p><small id="order"></small></p>
+<h2>О моторе</h2>
+<p id="about"></p>
+<dl id="specs"></dl>
+<small>Характеристики примерные, звук синтезируется в браузере.</small>
+<h2>Как работает двигатель</h2>
+<p>Четырёхтактный цикл: впуск, сжатие, рабочий ход и выпуск. Поршни по очереди толкают коленвал, а порядок вспышек и форма выхлопа создают характерный голос мотора.</p>
+</main>
+<script>
+const E=[
+{n:'V8 6.2',cyl:8,idle:700,red:6600,hp:460,nm:630,t:4.2,v:290,res:[75,210],amp:[1,.55,.7,1.25,.5,1,1.2,.65],order:[1,8,7,2,6,5,4,3],a:'Большой атмосферный V8 американской школы. Крестообразный коленвал даёт знаменитое неровное «бурчание» и мощную тягу с низов.'},
+{n:'V12 6.5',cyl:12,idle:900,red:8700,hp:770,nm:720,t:2.9,v:350,res:[160,520],amp:[1],order:[1,7,5,11,3,9,6,12,2,8,4,10],a:'Мотор суперкаров: двенадцать цилиндров работают очень плавно и на высоких оборотах звучат звонко.'},
+{n:'V6 3.8 турбо',cyl:6,idle:750,red:7100,hp:570,nm:637,t:3.0,v:315,res:[100,330],amp:[1,.8],order:[1,2,3,4,5,6],turbo:1,a:'Компактный V6 с двумя турбинами: хрипловатый тембр и свист наддува.'},
+{n:'Рядный 6 3.0',cyl:6,idle:750,red:7600,hp:340,nm:450,t:4.6,v:250,res:[120,380],amp:[1],order:[1,5,3,6,2,4],a:'Рядная шестёрка отлично уравновешена и звучит ровно и бархатно.'},
+{n:'Рядный 4 2.0',cyl:4,idle:850,red:7000,hp:250,nm:370,t:5.8,v:245,res:[130,290],amp:[1,.9],order:[1,3,4,2],turbo:1,a:'Самая распространённая схема: простая, лёгкая и экономичная.'},
+{n:'Оппозит 2.5',cyl:4,idle:750,red:6700,hp:300,nm:407,t:5.2,v:255,res:[85,240],amp:[1.3,.4,1,.6],order:[1,3,2,4],a:'Цилиндры лежат друг напротив друга. Низкий центр тяжести и булькающий выхлоп.'},
+{n:'Электро',cyl:0,idle:0,red:16000,hp:500,nm:660,t:3.4,v:260,order:[],ev:1,a:'Электромотор без цилиндров: максимальная тяга с места, одна передача и тихий нарастающий вой.'}];
+const $=id=>document.getElementById(id);
+let m=E[0],on=false,crank=0,rpm=0,speed=0,gear=1,drive=true,gas=0,thr=0,brake=false,shift=0;
+let ac,out,bus,filt,nodes=[],loops=[],ev1,ev2,whine,turbo;
+function render(r){
+ const sr=ac.sampleRate,cyc=120/r,n=Math.max(4,Math.round(1.5/cyc)),len=Math.round(n*cyc*sr),count=n*m.cyl,step=len/count;
+ const x=new Float32Array(len),y=new Float32Array(len);
+ for(let i=0;i<count;i++){
+  const at=Math.round(i*step+(Math.random()-.5)*step*.05+len),A=m.amp[(i%m.cyl)%m.amp.length]*(.93+Math.random()*.14),tau=step/3.2;
+  for(let j=0;j<tau*5;j++)x[(at+j)%len]+=A*Math.exp(-j/tau)*Math.min(1,j/30)*(1+(Math.random()*2-1)*.45);
+ }
+ [[m.res[0]*.6,2],[m.res[0],2.4],[m.res[1],1.3],[m.res[1]*3,.35]].forEach(([f0,g])=>{
+  const f=f0*(1+r/m.red*.5),R=Math.exp(-3.14159*f*.6/sr),c=2*R*Math.cos(6.28318*f/sr);let p=0,q=0;
+  for(let i=0;i<len*2;i++){const v=x[i%len]*(1-R)+c*p-R*R*q;q=p;p=v;if(i>=len)y[i-len]+=v*g}
+ });
+ let mean=0,peak=0;for(let i=0;i<len;i++){y[i]+=x[i]*.12;mean+=y[i]/len}
+ for(let i=0;i<len;i++)peak=Math.max(peak,Math.abs(y[i]-=mean));
+ const buf=ac.createBuffer(1,len,sr),d=buf.getChannelData(0);
+ for(let i=0;i<len;i++)d[i]=Math.tanh(y[i]/peak*2)*.75;
+ return buf;
+}
+function osc(type){const o=ac.createOscillator(),g=ac.createGain();o.type=type;g.gain.value=0;o.connect(g);g.connect(out);o.start();return{o,g}}
+function build(){
+ nodes.forEach(n=>{n.s.stop();n.g.disconnect()});nodes=[];loops=[];
+ if(m.ev)return;
+ loops=[m.idle*1.1,Math.sqrt(m.idle*m.red)*1.05,m.red*.8];
+ nodes=loops.map(r=>{const s=ac.createBufferSource(),g=ac.createGain();s.buffer=render(r);s.loop=true;g.gain.value=0;s.connect(g);g.connect(bus);s.start();return{s,g}});
+}
+function audio(){
+ if(ac){ac.resume();return}
+ ac=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'playback'});
+ out=ac.createGain();out.gain.value=$('vol').value/100;
+ const comp=ac.createDynamicsCompressor();out.connect(comp);comp.connect(ac.destination);
+ bus=ac.createGain();filt=ac.createBiquadFilter();filt.type='lowpass';bus.connect(filt);filt.connect(out);
+ ev1=osc('sine');ev2=osc('triangle');whine=osc('sawtooth');turbo=osc('sine');
+ build();
+}
+function sound(){
+ if(!ac)return;
+ const t=ac.currentTime,set=(p,v)=>p.setTargetAtTime(v,t,.04),r=crank>0?250:rpm,live=r>60;
+ set(bus.gain,live?.55+thr*.45:0);set(filt.frequency,900+thr*5000+r*.35);
+ if(nodes.length){
+  const L=Math.log,c=Math.min(L(loops[2]),Math.max(L(loops[0]),L(r||1)));
+  nodes.forEach((n,i)=>{
+   let w=0;const p=L(loops[i]);
+   if(i>0&&c<=p&&c>=L(loops[i-1]))w=(c-L(loops[i-1]))/(p-L(loops[i-1]));
+   if(i<2&&c>=p&&c<=L(loops[i+1]))w=(L(loops[i+1])-c)/(L(loops[i+1])-p);
+   set(n.g.gain,Math.sqrt(w));set(n.s.playbackRate,Math.max(.2,r/loops[i]));
+  });
+ }
+ set(ev1.o.frequency,120+r*.16);set(ev2.o.frequency,300+r*.45);
+ const e=m.ev&&live?Math.min(1,r/1500+.15)*(.4+thr*.6):0;set(ev1.g.gain,e*.14);set(ev2.g.gain,e*.07);
+ set(whine.o.frequency,380+Math.sin(t*25)*50);set(whine.g.gain,crank>0&&!m.ev?.05:0);
+ set(turbo.o.frequency,1500+r*.7);set(turbo.g.gain,m.turbo&&live?.045*thr*r/m.red:0);
+}
+
+function toggle(){
+ audio();
+ if(on||crank>0){on=false;crank=0}else crank=m.ev?.15:1;
+}
+$('start').onclick=toggle;
+$('vol').oninput=e=>{if(out)out.gain.value=e.target.value/100};
+$('mode').onclick=()=>{drive=!drive;$('mode').textContent='Коробка: '+(drive?'D':'N')};
+
+function press(id,v){if(id==='gas')gas=v?1:0;else brake=v;$(id).classList.toggle('down',v)}
+['gas','brake'].forEach(id=>{const b=$(id);
+ b.onpointerdown=e=>{e.preventDefault();b.setPointerCapture(e.pointerId);press(id,true)};
+ b.onpointerup=b.onpointercancel=b.onlostpointercapture=()=>press(id,false);
+ b.oncontextmenu=e=>e.preventDefault()});
+const keys={KeyW:'gas',ArrowUp:'gas',KeyS:'brake',ArrowDown:'brake'};
+onkeydown=e=>{if(keys[e.code]){e.preventDefault();press(keys[e.code],true)}else if(e.code==='KeyE'&&!e.repeat)toggle()};
+onkeyup=e=>{if(keys[e.code])press(keys[e.code],false)};
+onblur=()=>{press('gas',false);press('brake',false)};
+
+function select(e){
+ m=e;gear=1;if(ac)build();
+ if(on)rpm=m.idle;
+ $('title').textContent='Двигатель '+m.n;
+ [...$('list').children].forEach((b,i)=>b.setAttribute('aria-pressed',E[i]===m));
+ $('about').textContent=m.a;
+ $('specs').innerHTML=[['Мощность',m.hp+' л.с.'],['Крутящий момент',m.nm+' Н·м'],['Красная зона',m.red+' об/мин'],['Разгон 0–100',m.t+' с'],['Максималка',m.v+' км/ч']].map(r=>`<dt>${r[0]}</dt><dd>${r[1]}</dd>`).join('');
+ $('order').textContent=m.ev?'У электромотора нет цилиндров.':'Порядок работы: '+m.order.join('-')+' (поршни показаны замедленно)';
+}
+E.forEach(e=>{const b=document.createElement('button');b.textContent=e.n;b.onclick=()=>select(e);$('list').append(b)});
+
+const g=$('tach').getContext('2d'),p=$('cyl').getContext('2d');
+function draw(){
+ const max=Math.ceil((m.red+800)/1000),a=v=>Math.PI*(.75+1.5*v/(max*1000));
+ g.clearRect(0,0,760,640);g.lineCap='butt';
+ const arc=(f,t,col,w,rad)=>{g.strokeStyle=col;g.lineWidth=w;g.beginPath();g.arc(380,350,rad,a(f),a(t));g.stroke()};
+ arc(0,max*1000,'#25334a',30,300);arc(m.red,max*1000,'#ff3d2e',30,300);
+ const gr=g.createLinearGradient(80,0,680,0);gr.addColorStop(0,'#27d3ff');gr.addColorStop(.55,'#ffb020');gr.addColorStop(1,'#ff3d2e');
+ arc(0,Math.max(1,rpm),gr,30,300);arc(0,max*1000,'#44556e',3,325);
+ g.textAlign='center';g.textBaseline='middle';
+ for(let i=0;i<=max*5;i++){const t=a(i*200),big=i%5==0,x=Math.cos(t),y=Math.sin(t);
+  g.strokeStyle=big?'#eef2f7':'#5b6d87';g.lineWidth=big?5:2;g.beginPath();g.moveTo(380+x*(big?258:268),350+y*(big?258:268));g.lineTo(380+x*282,350+y*282);g.stroke();
+  if(big){g.fillStyle='#cfd8e6';g.font='30px "Russo One"';g.fillText(i/5,380+x*225,350+y*225)}}
+ const t=a(rpm);g.save();g.shadowColor='#ff3d2e';g.shadowBlur=24;g.strokeStyle='#ff5544';g.lineWidth=9;g.lineCap='round';g.beginPath();g.moveTo(380+Math.cos(t)*150,350+Math.sin(t)*150);g.lineTo(380+Math.cos(t)*280,350+Math.sin(t)*280);g.stroke();g.restore();
+ g.fillStyle='#fff';g.font='120px "Russo One"';g.fillText(Math.round(speed),380,330);
+ g.fillStyle='#90a0b5';g.font='30px "Russo One"';g.fillText('км/ч',380,415);g.fillText(Math.round(rpm/10)*10+' об/мин',380,545);
+ g.fillStyle='#ffb020';g.font='38px "Russo One"';g.fillText(!on?(crank>0?'Запуск…':'Заглушен'):!drive?'N':m.ev?'D':'D'+gear,380,605);
+}
+let ang=0;
+function pistons(){
+ p.clearRect(0,0,760,240);
+ if(m.ev){p.save();p.translate(380,120);p.strokeStyle='#27d3ff';p.lineWidth=14;p.beginPath();p.arc(0,0,95,0,7);p.stroke();p.rotate(ang);for(let i=0;i<8;i++){p.rotate(Math.PI/4);p.fillStyle=i%2?'#ffb020':'#7d8ca3';p.fillRect(25,-10,55,20)}p.restore();return}
+ const w=Math.min(100,740/m.cyl),x0=380-w*m.cyl/2;
+ for(let i=0;i<m.cyl;i++){
+  const k=ang-m.order.indexOf(i+1)*4*Math.PI/m.cyl,ph=((k%12.566)+12.566)%12.566,x=x0+i*w+w*.1,W=w*.8,y=45+(1-Math.cos(ph))*35;
+  p.fillStyle='#192334';p.fillRect(x,25,W,140);
+  if((on||crank>0)&&ph<1.4){const f=p.createLinearGradient(0,25,0,y);f.addColorStop(0,'#fff2a8');f.addColorStop(1,'#ff4a1f');p.globalAlpha=1-ph/1.5;p.fillStyle=f;p.fillRect(x,25,W,y-25);p.globalAlpha=1}
+  p.strokeStyle='#7d8ca3';p.lineWidth=7;p.beginPath();p.moveTo(x+W/2,y+20);p.lineTo(x+W/2+Math.sin(ph)*W*.22,190+Math.cos(ph)*14);p.stroke();
+  p.fillStyle='#c3ccda';p.fillRect(x+2,y,W-4,30);p.fillStyle='#55647c';p.fillRect(x+2,y+7,W-4,4);
+  p.fillStyle='#90a0b5';p.font='20px "PT Sans"';p.textAlign='center';p.fillText(i+1,x+W/2,230);
+ }
+}
+
+let last=performance.now();
+function loop(now){
+ const dt=Math.min(.05,(now-last)/1000);last=now;
+ if(crank>0){crank-=dt;rpm=230;if(crank<=0){crank=0;on=true;rpm=m.ev?0:m.idle*2.6}}
+ shift=Math.max(0,shift-dt);
+ thr+=((on&&!shift?gas:0)-thr)*Math.min(1,dt*10);
+ let acc=-1.5-speed*speed*.00012;
+ if(on&&drive&&gas&&!brake)acc+=135/m.t*(1-Math.pow(speed/m.v,2));
+ if(brake)acc-=38;
+ speed=Math.max(0,speed+acc*dt);
+ let target=0;
+ if(on){
+  if(!drive)target=m.idle+gas*(m.red-m.idle);
+  else if(m.ev)target=speed/m.v*m.red;
+  else{
+   const top=k=>m.v*[.22,.36,.5,.66,.83,1.02][k-1];
+   const w=speed/top(gear)*m.red;
+   if(!shift&&gear<6&&w>m.red*(gas?.94:.55)){gear++;shift=.18}
+   else if(!shift&&gear>1&&speed/top(gear-1)*m.red<m.red*(gas?.7:.45)){gear--;shift=.12}
+   target=Math.max(m.idle+(gear===1&&gas&&!brake?m.red*.3:0),speed/top(gear)*m.red);
+  }
+  const k=!drive?(target>rpm?5:2.2):9;
+  rpm+=(target-rpm)*Math.min(1,dt*k);
+  if(rpm>m.red)rpm=m.red-Math.random()*250;
+ }else if(!crank)rpm=Math.max(0,rpm-dt*(1500+rpm*2));
+ $('start').textContent=on||crank?'Стоп':'Запуск';$('start').classList.toggle('on',on);
+ if(on||crank>0)ang+=dt*(3+rpm/700);
+ sound();draw();pistons();requestAnimationFrame(loop);
+}
+select(m);requestAnimationFrame(loop);
+</script>
+</body>
+</html>
